@@ -204,6 +204,49 @@ static UIColor *BrowserPageActionTextColor(void) {
                                     point:(CGPoint)point
                                   webView:(BrowserWebView *)webView
                               placeholder:(NSString *)placeholder {
+    // Tag the page's field so every later read/write hits exactly this element, whatever else happens.
+    NSString *token = [self.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
+                                                                                    webView:webView
+                                                                                       body:@"var target = browserEditableTarget();"
+                                                                                            "if (!target || !target.setAttribute) { return ''; }"
+                                                                                            "var token = target.getAttribute('data-orbrisa-edit') || ('e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));"
+                                                                                            "target.setAttribute('data-orbrisa-edit', token);"
+                                                                                            "return token;"];
+    if (token.length == 0) {
+        return NO;
+    }
+    return [self presentDirectKeyboardForFieldType:fieldType webView:webView placeholder:placeholder elementToken:token];
+}
+
+/// Runs JavaScript against the field tagged with `token`. The body sees `target` (never null).
+- (NSString *)evaluateOnTaggedField:(NSString *)token webView:(BrowserWebView *)webView body:(NSString *)body {
+    if (token.length == 0) {
+        return nil;
+    }
+    NSString *script = [NSString stringWithFormat:@"(function(){"
+                        "var target = document.querySelector('[data-orbrisa-edit=\"%@\"]');"
+                        "if (!target) { return '__missing__'; }"
+                        "%@"
+                        "})()", token, body];
+    return [webView stringByEvaluatingJavaScriptFromString:script];
+}
+
+/// Orbrisa drops JavaScript requested while another evaluation is still running; wait for it instead.
+- (void)performWhenJavaScriptIdle:(dispatch_block_t)block attempt:(NSInteger)attempt {
+    if ([BrowserWebView isWaitingForPage] && attempt < 40) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf performWhenJavaScriptIdle:block attempt:attempt + 1];
+        });
+        return;
+    }
+    block();
+}
+
+- (BOOL)presentDirectKeyboardForFieldType:(NSString *)fieldType
+                                  webView:(BrowserWebView *)webView
+                              placeholder:(NSString *)placeholder
+                             elementToken:(NSString *)token {
     UIView *hostView = webView.superview;
     if (hostView == nil || webView.window == nil) {
         return NO;
@@ -218,6 +261,7 @@ static UIColor *BrowserPageActionTextColor(void) {
     textField.placeholder = placeholder.length > 0 ? [placeholder capitalizedString] : nil;
     textField.secureTextEntry = isPassword;
     textField.autocorrectionType = UITextAutocorrectionTypeNo;
+    textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     if ([fieldType isEqualToString:@"url"]) {
         textField.keyboardType = UIKeyboardTypeURL;
     } else if ([fieldType isEqualToString:@"email"]) {
@@ -227,42 +271,81 @@ static UIColor *BrowserPageActionTextColor(void) {
     } else {
         textField.keyboardType = UIKeyboardTypeDefault;
     }
-    textField.returnKeyType = (multiLine || isPassword) ? UIReturnKeyDone : UIReturnKeySearch;
-    textField.text = [self.domInteractionService evaluateEditableElementJavaScriptAtPoint:point
-                                                                                   webView:webView
-                                                                                      body:@"var target = browserEditableTarget();"
-                                                                                           "if (!target) { return ''; }"
-                                                                                           "if (typeof target.value !== 'undefined') { return target.value; }"
-                                                                                           "return target.textContent || '';"];
+
+    // Login forms: the username key reads "Next" and opens the password keyboard; the password key reads "Go"
+    // and signs in. Elsewhere: "Search" fills and sends, "Done" (passwords, text areas) only fills.
+    NSString *loginRole = [self evaluateOnTaggedField:token
+                                              webView:webView
+                                                 body:@"if (!target.tagName || target.tagName.toLowerCase() !== 'input') { return ''; }"
+                                                      "var scope = target.form || document;"
+                                                      "var visible = function(el){ var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };"
+                                                      "var passwords = Array.prototype.filter.call(scope.querySelectorAll('input[type=password]'), visible);"
+                                                      "if (passwords.length === 0) { return ''; }"
+                                                      "if ((target.type || '').toLowerCase() === 'password') { return 'password'; }"
+                                                      "return 'username';"];
+    BOOL loginUsername = [loginRole isEqualToString:@"username"];
+    BOOL loginPassword = [loginRole isEqualToString:@"password"];
+    if (loginUsername) {
+        textField.returnKeyType = UIReturnKeyNext;
+    } else if (loginPassword) {
+        textField.returnKeyType = UIReturnKeyGo;
+    } else {
+        textField.returnKeyType = (multiLine || isPassword) ? UIReturnKeyDone : UIReturnKeySearch;
+    }
+    NSString *currentValue = [self evaluateOnTaggedField:token
+                                                 webView:webView
+                                                    body:@"if (typeof target.value !== 'undefined') { return String(target.value); }"
+                                                         "return target.textContent || '';"];
+    if ([currentValue isEqualToString:@"__missing__"]) {
+        currentValue = @"";
+    }
+    textField.text = currentValue ?: @"";
+    BrowserLog(@"[Keyboard] open token=%@ type=%@ role=%@", token, fieldType, loginRole);
 
     __weak typeof(self) weakSelf = self;
     __weak UITextField *weakField = textField;
     __block BOOL sent = NO;
-    // "Search" key: fill the page's field and send it right away.
+    // tvOS restores the field's original text when the keyboard is left with the Back/Menu button,
+    // so keep our own copy of what was typed.
+    __block NSString *typedText = textField.text ?: @"";
+    [textField addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
+        UITextField *field = weakField;
+        if (field != nil) {
+            typedText = field.text ?: @"";
+        }
+    }] forControlEvents:UIControlEventEditingChanged];
+    // Main keyboard key.
     [textField addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
         UITextField *field = weakField;
         if (field == nil || sent) {
             return;
         }
         sent = YES;
-        NSString *text = field.text ?: @"";
+        NSString *text = field.text ?: typedText;
         [field removeFromSuperview];
-        if (multiLine || isPassword) {
-            [weakSelf fillEditableElementAtPoint:point webView:webView text:text];
-        } else {
-            [weakSelf fillAndSendEditableElementAtPoint:point webView:webView text:text];
-        }
+        [weakSelf performWhenJavaScriptIdle:^{
+            if (loginUsername) {
+                [weakSelf fillTaggedField:token webView:webView text:text send:NO];
+                [weakSelf presentPasswordKeyboardAfterUsernameToken:token webView:webView];
+            } else if (loginPassword) {
+                [weakSelf fillTaggedField:token webView:webView text:text send:YES];
+            } else {
+                [weakSelf fillTaggedField:token webView:webView text:text send:!(multiLine || isPassword)];
+            }
+        } attempt:0];
     }] forControlEvents:UIControlEventEditingDidEndOnExit];
-    // Leaving the keyboard with the Menu button: keep what was typed, but don't send it.
+    // Leaving the keyboard with the Back/Menu button: keep what was typed, but don't send it.
     [textField addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
         UITextField *field = weakField;
         if (field == nil || sent) {
             return;
         }
         sent = YES;
-        NSString *text = field.text ?: @"";
+        NSString *text = typedText;
         [field removeFromSuperview];
-        [weakSelf fillEditableElementAtPoint:point webView:webView text:text];
+        [weakSelf performWhenJavaScriptIdle:^{
+            [weakSelf fillTaggedField:token webView:webView text:text send:NO];
+        } attempt:0];
     }] forControlEvents:UIControlEventEditingDidEnd];
 
     [hostView addSubview:textField];
@@ -271,6 +354,58 @@ static UIColor *BrowserPageActionTextColor(void) {
         return NO;
     }
     return YES;
+}
+
+- (void)fillTaggedField:(NSString *)token webView:(BrowserWebView *)webView text:(NSString *)text send:(BOOL)send {
+    NSString *escapedText = [self.domInteractionService javaScriptEscapedString:text];
+    NSString *body = [NSString stringWithFormat:
+                      @"try { if (target.focus) { target.focus(); } } catch (e) {}"
+                      "var setter = null;"
+                      "try { var proto = Object.getPrototypeOf(target); var d = proto && Object.getOwnPropertyDescriptor(proto, 'value'); setter = d && d.set; } catch (e) {}"
+                      "if (typeof target.value !== 'undefined') { if (setter) { setter.call(target, '%@'); } else { target.value = '%@'; } }"
+                      "else { target.textContent = '%@'; }"
+                      "target.dispatchEvent(new Event('input', { bubbles: true }));"
+                      "target.dispatchEvent(new Event('change', { bubbles: true }));"
+                      "if (%@) {"
+                          "var keyInit = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };"
+                          "var notHandled = target.dispatchEvent(new KeyboardEvent('keydown', keyInit));"
+                          "target.dispatchEvent(new KeyboardEvent('keypress', keyInit));"
+                          "target.dispatchEvent(new KeyboardEvent('keyup', keyInit));"
+                          "if (notHandled && target.form) {"
+                              "if (typeof target.form.requestSubmit === 'function') { target.form.requestSubmit(); }"
+                              "else { target.form.submit(); }"
+                          "}"
+                      "}"
+                      "return 'ok';", escapedText, escapedText, escapedText, send ? @"true" : @"false"];
+    NSString *result = [self evaluateOnTaggedField:token webView:webView body:body];
+    BrowserLog(@"[Keyboard] fill token=%@ send=%d length=%lu -> %@", token, send, (unsigned long)text.length, result);
+}
+
+- (void)presentPasswordKeyboardAfterUsernameToken:(NSString *)usernameToken webView:(BrowserWebView *)webView {
+    NSString *passwordToken = [self evaluateOnTaggedField:usernameToken
+                                                  webView:webView
+                                                     body:@"var scope = target.form || document;"
+                                                          "var visible = function(el){ var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };"
+                                                          "var password = Array.prototype.filter.call(scope.querySelectorAll('input[type=password]'), visible)[0];"
+                                                          "if (!password) { return ''; }"
+                                                          "var token = password.getAttribute('data-orbrisa-edit') || ('e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));"
+                                                          "password.setAttribute('data-orbrisa-edit', token);"
+                                                          "window.__browserLastEditableElement = password;"
+                                                          "return token;"];
+    BrowserLog(@"[Keyboard] next -> password token=%@", passwordToken);
+    if (passwordToken.length == 0 || [passwordToken isEqualToString:@"__missing__"]) {
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    // Let the first keyboard finish closing before the next one opens.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf performWhenJavaScriptIdle:^{
+            [weakSelf presentDirectKeyboardForFieldType:@"password"
+                                                webView:webView
+                                            placeholder:BrowserLocalized(@"Password")
+                                           elementToken:passwordToken];
+        } attempt:0];
+    });
 }
 
 - (void)fillEditableElementAtPoint:(CGPoint)point webView:(BrowserWebView *)webView text:(NSString *)text {

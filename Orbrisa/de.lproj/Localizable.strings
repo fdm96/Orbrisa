@@ -1,6 +1,7 @@
 /* Orbrisa – German. Keys are the English texts used in the code. */
 
 "%@ Input" = "%@-Eingabe";
+"Password" = "Passwort";
 "%lu more videos found." = "%lu weitere gefundene Videos.";
 "%lu open" = "%lu offen";
 "100 % (Default)" = "100 % (Standard)";
