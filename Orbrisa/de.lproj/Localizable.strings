@@ -76,6 +76,9 @@
 "Name New Favorite" = "Name des neuen Favoriten";
 "Navigation" = "Navigation";
 "New Tab" = "Neuer Tab";
+"This Page Wants to Open a New Tab" = "Diese Seite möchte einen neuen Tab öffnen";
+"Open the Link in a New Tab?" = "Link in einem neuen Tab öffnen?";
+"Open Tab" = "Tab öffnen";
 "Next Found Video" = "Nächstes gefundenes Video";
 "No other videos found." = "Keine weiteren Videos gefunden.";
 "No Video for the Apple TV Player" = "Kein Video für den Apple-TV-Player";

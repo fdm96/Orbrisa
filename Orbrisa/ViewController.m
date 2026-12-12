@@ -2565,7 +2565,8 @@ static CGFloat const kShowTopBarButtonHitSlop = 24.0;
 }
 
 - (BOOL)browserPageActionCoordinatorCreateNewTabWithRequest:(NSURLRequest *)request {
-    return [self.tabCoordinator createNewTabWithRequest:request];
+    // Link with target="_blank" that the user clicked: ask first.
+    return [self confirmNewTabWithRequest:request fromPage:NO];
 }
 
 #pragma mark - BrowserRemoteInputControllerHost
@@ -2689,7 +2690,65 @@ static CGFloat const kShowTopBarButtonHitSlop = 24.0;
 - (BOOL)webView:(id)webView shouldCreateNewTabWithRequest:(NSURLRequest *)request navigationType:(NSInteger)navigationType {
     (void)webView;
     (void)navigationType;
-    return [self.tabCoordinator createNewTabWithRequest:request];
+    // window.open / pop-ups requested by the page: never open on their own.
+    return [self confirmNewTabWithRequest:request fromPage:YES];
+}
+
+#pragma mark - New tab confirmation
+
+/// Shows "open a new tab?" with Cancel focused by default. While one dialog is up, further requests
+/// (pop-up storms) are dropped. Always returns YES: the request is handled (opened or discarded) here.
+- (BOOL)confirmNewTabWithRequest:(NSURLRequest *)request fromPage:(BOOL)fromPage {
+    NSURL *URL = request.URL;
+    if (URL == nil || URL.absoluteString.length == 0 || [URL.absoluteString isEqualToString:@"about:blank"]) {
+        BrowserLog(@"[NewTab] dropped empty request");
+        return YES;
+    }
+    static __weak UIAlertController *sPendingNewTabAlert = nil;
+    static CFTimeInterval sLastNewTabPrompt = 0.0;
+    if (sPendingNewTabAlert != nil && sPendingNewTabAlert.presentingViewController != nil) {
+        BrowserLog(@"[NewTab] dropped while a prompt is open: %@", URL);
+        return YES;
+    }
+    if (self.presentedViewController != nil) {
+        BrowserLog(@"[NewTab] dropped, another dialog is on screen: %@", URL);
+        return YES;
+    }
+    // Pages that fire window.open again right after a Cancel: stay quiet for a moment.
+    if (fromPage && CACurrentMediaTime() - sLastNewTabPrompt < 1.5) {
+        BrowserLog(@"[NewTab] dropped (too soon): %@", URL);
+        return YES;
+    }
+    sLastNewTabPrompt = CACurrentMediaTime();
+
+    NSString *host = URL.host.length > 0 ? URL.host : URL.absoluteString;
+    NSString *address = URL.absoluteString;
+    if (address.length > 120) {
+        address = [[address substringToIndex:117] stringByAppendingString:@"…"];
+    }
+    NSString *title = fromPage ? BrowserLocalized(@"This Page Wants to Open a New Tab") : BrowserLocalized(@"Open the Link in a New Tab?");
+    NSString *message = [NSString stringWithFormat:@"%@\n\n%@", host, address];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    UIAlertAction *cancel = [UIAlertAction actionWithTitle:BrowserLocalized(@"Cancel")
+                                                     style:UIAlertActionStyleCancel
+                                                   handler:^(__unused UIAlertAction *action) {
+        BrowserLog(@"[NewTab] cancelled: %@", URL);
+    }];
+    UIAlertAction *open = [UIAlertAction actionWithTitle:BrowserLocalized(@"Open Tab")
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(__unused UIAlertAction *action) {
+        BrowserLog(@"[NewTab] accepted: %@", URL);
+        [weakSelf.tabCoordinator createNewTabWithRequest:request];
+    }];
+    [alert addAction:open];
+    [alert addAction:cancel];
+    alert.preferredAction = cancel; // Cancel has the focus: pressing Select right away does nothing harmful.
+    sPendingNewTabAlert = alert;
+    [self browserPresentViewController:alert];
+    return YES;
 }
 
 - (BOOL)webView:(id)webView shouldStartLoadWithRequest:(NSURLRequest *)request navigationType:(NSInteger)navigationType {
