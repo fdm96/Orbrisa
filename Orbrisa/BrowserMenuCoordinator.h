@@ -12,6 +12,12 @@
 
 @protocol BrowserMenuCoordinatorHost <NSObject>
 
+@optional
+/// Lists the videos the current page loaded and plays the chosen one in the Apple TV player.
+- (void)browserShowDetectedVideos;
+- (NSUInteger)browserDetectedVideoCount;
+@required
+
 @property (nonatomic, readonly) BrowserWebView *browserWebView;
 @property (nonatomic, copy) NSString *browserPreviousURL;
 @property (nonatomic) NSUInteger browserTextFontSize;

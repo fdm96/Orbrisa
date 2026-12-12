@@ -33,6 +33,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)hoverStateAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView;
 - (BOOL)handlePageSelectionAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView;
+/// Double click on a video (or an embedded player): lists the detected videos, or tries full screen. NO when there is no video at the point.
+- (BOOL)enterFullscreenForVideoAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView;
+/// Lists the videos the page has loaded (also inside embedded players) and plays the chosen one in the Apple TV player.
+- (void)presentDetectedVideosInWebView:(BrowserWebView *)webView;
 
 @end
 

@@ -135,6 +135,12 @@
 "Version %@" = "Version %@";
 "Video Can't Be Played" = "Video lässt sich nicht abspielen";
 "Video Playback" = "Videowiedergabe";
+"No Videos Detected" = "Keine Videos erkannt";
+"Start the video on the page first (a few seconds are enough) and try again, so the browser can see its address." = "Starte das Video zuerst auf der Seite (ein paar Sekunden reichen) und versuche es nochmal, damit der Browser seine Adresse sieht.";
+"Detected Videos (%lu)" = "Erkannte Videos (%lu)";
+"Opens full screen in the Apple TV player. The most likely one is at the top." = "Öffnet im Vollbild im Apple-TV-Player. Das wahrscheinlichste steht oben.";
+"Videos on This Page (%lu)" = "Videos auf dieser Seite (%lu)";
+"Videos on This Page" = "Videos auf dieser Seite";
 "Video Playing" = "Video läuft";
 "VLC couldn't play this video. The site probably only allows it in its own player." = "VLC konnte dieses Video nicht abspielen. Die Seite lässt es vermutlich nur in ihrem eigenen Player zu.";
 "VLC Player Missing" = "VLC-Player fehlt";

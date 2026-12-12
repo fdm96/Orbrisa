@@ -1876,6 +1876,14 @@ static UIImage *BrowserGuideSymbol(NSArray<NSString *> *names, CGFloat pointSize
     return YES;
 }
 
+- (BOOL)browserRemoteInputControllerHandleDoubleSelectAtCursorPoint:(CGPoint)point {
+    (void)point;
+    if (self.webview == nil || self.presentedViewController != nil) {
+        return NO;
+    }
+    return [self.pageActionCoordinator enterFullscreenForVideoAtDOMPoint:[self browserDOMPointForCursor] webView:self.webview];
+}
+
 - (void)browserRemoteInputControllerCursorModeDidChange:(BOOL)enabled {
     // Taking the mouse (double click) in a web app means leaving it: back to the start page.
     if (enabled && self.webAppMode && !self.leavingWebApp) {
@@ -1998,6 +2006,20 @@ static NSString *BrowserWebAppPagingScript(void) {
             [pill removeFromSuperview];
         }];
     });
+}
+
+- (void)browserShowDetectedVideos {
+    // Let the menu close first, then show the list.
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (weakSelf.webview != nil) {
+            [weakSelf.pageActionCoordinator presentDetectedVideosInWebView:weakSelf.webview];
+        }
+    });
+}
+
+- (NSUInteger)browserDetectedVideoCount {
+    return [self.videoPlaybackCoordinator capturedStreamChoices].count;
 }
 
 - (void)browserShowFeeds {

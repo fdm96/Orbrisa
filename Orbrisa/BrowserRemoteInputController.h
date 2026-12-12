@@ -35,6 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 @optional
 /// Menu while link navigation is on. Return YES when handled (a web app goes back instead of switching to the mouse).
 - (BOOL)browserRemoteInputControllerLinkNavigationHandleMenu;
+/// Double click (Select twice) with the cursor on. Return YES when handled (e.g. a video was opened).
+- (BOOL)browserRemoteInputControllerHandleDoubleSelectAtCursorPoint:(CGPoint)point;
 /// The cursor (mouse) was switched on or off.
 - (void)browserRemoteInputControllerCursorModeDidChange:(BOOL)enabled;
 /// Left / right click while scrolling (no cursor, no link navigation). Return YES when handled.

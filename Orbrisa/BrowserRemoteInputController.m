@@ -309,6 +309,11 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
         self.lastSelectPressTimestamp = now;
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(handleDeferredSelectPressAction) object:nil];
         if (![self.host browserRemoteInputControllerTabOverviewVisible]) {
+            if (self.cursorModeEnabled &&
+                [self.host respondsToSelector:@selector(browserRemoteInputControllerHandleDoubleSelectAtCursorPoint:)] &&
+                [self.host browserRemoteInputControllerHandleDoubleSelectAtCursorPoint:self.cursorView.frame.origin]) {
+                return;
+            }
             [self setCursorModeEnabled:!self.cursorModeEnabled];
         }
         return;

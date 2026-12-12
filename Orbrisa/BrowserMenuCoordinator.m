@@ -1555,6 +1555,18 @@ static CGFloat const kGlassSliderTrackWidth = 680.0;
     }];
 }
 
+- (BrowserAdvancedMenuItem *)detectedVideosMenuItem {
+    NSUInteger count = [self.host respondsToSelector:@selector(browserDetectedVideoCount)] ? [self.host browserDetectedVideoCount] : 0;
+    NSString *title = count > 0 ? [NSString stringWithFormat:BrowserLocalized(@"Videos on This Page (%lu)"), (unsigned long)count] : BrowserLocalized(@"Videos on This Page");
+    return [self advancedMenuItemWithTitle:title
+                                     style:UIAlertActionStyleDefault
+                                   handler:^{
+        if ([self.host respondsToSelector:@selector(browserShowDetectedVideos)]) {
+            [self.host browserShowDetectedVideos];
+        }
+    }];
+}
+
 - (BrowserAdvancedMenuItem *)readerMenuItem {
     return [self advancedMenuItemWithTitle:BrowserLocalized(@"Open in Reader")
                                      style:UIAlertActionStyleDefault
@@ -1866,6 +1878,7 @@ static NSUInteger const kBrowserFontSizeMax = 200;
         ]],
         [BrowserAdvancedMenuSection sectionWithTitle:BrowserLocalized(@"Video Playback")
                                                items:@[
+            [self detectedVideosMenuItem],
             [self fullscreenVideoPlaybackToggleMenuItem],
         ]],
         [BrowserAdvancedMenuSection sectionWithTitle:BrowserLocalized(@"Compatibility")

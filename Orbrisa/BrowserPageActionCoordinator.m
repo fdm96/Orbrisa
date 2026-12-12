@@ -340,6 +340,99 @@ static UIColor *BrowserPageActionTextColor(void) {
              "})()"] ?: @"";
 }
 
+- (BOOL)enterFullscreenForVideoAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView {
+    if (webView == nil) {
+        return NO;
+    }
+    NSString *script = [NSString stringWithFormat:
+        @"(function(){"
+         "var x=%f, y=%f;"
+         "var hits = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [document.elementFromPoint(x, y)];"
+         "for (var i = 0; i < hits.length; i++) {"
+           "var el = hits[i]; if (!el || !el.tagName) { continue; }"
+           "if (el.tagName === 'VIDEO') { return 'video'; }"
+           "if (el.tagName === 'IFRAME') {"
+             "var r = el.getBoundingClientRect(); if (r.width < 160 || r.height < 90) { continue; }"
+             "window.__browserDoubleClickFrame = el;"
+             "return 'iframe';"
+           "}"
+         "}"
+         "var videos = document.querySelectorAll('video');"
+         "for (var j = 0; j < videos.length; j++) {"
+           "var b = videos[j].getBoundingClientRect();"
+           "if (b.width >= 100 && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) { return 'video'; }"
+         "}"
+         "return '';"
+        "})()", point.x, point.y];
+    NSString *kind = [webView stringByEvaluatingJavaScriptFromString:script];
+    BrowserLog(@"[VideoChoice] double click at %@ -> %@", NSStringFromCGPoint(point), kind);
+    // Most reliable full screen on tvOS: the Apple TV player with the stream the page loaded.
+    if (([kind isEqualToString:@"video"] || [kind isEqualToString:@"iframe"]) && [self.videoPlaybackCoordinator hasCapturedStream]) {
+        [self presentDetectedVideosInWebView:webView];
+        return YES;
+    }
+    if ([kind isEqualToString:@"video"]) {
+        NSString *result = [self enterVideoFullscreenInWebView:webView];
+        BrowserLog(@"[VideoChoice] double click fullscreen: %@", result);
+        if (![result isEqualToString:@"fullscreen"] && ![result isEqualToString:@"requested"]) {
+            [self continueFullscreenAttempt:0 requests:0 webView:webView];
+        }
+        return YES;
+    }
+    if ([kind isEqualToString:@"iframe"]) {
+        // No stream seen yet: ask the player inside the embedded page to go full screen itself.
+        [webView stringByEvaluatingJavaScriptFromString:
+         @"(function(){ var el = window.__browserDoubleClickFrame; if (!el) { return ''; }"
+          "window.__browserWantFullscreen = Date.now();"
+          "try { el.contentWindow.postMessage('__browserEnterFullscreen', '*'); } catch (e) {}"
+          "return 'sent'; })()"];
+        return YES;
+    }
+    return NO;
+}
+
+- (void)presentDetectedVideosInWebView:(BrowserWebView *)webView {
+    NSArray<NSDictionary<NSString *, NSString *> *> *choices = [self.videoPlaybackCoordinator capturedStreamChoices];
+    NSString *time = [webView stringByEvaluatingJavaScriptFromString:
+                      @"(function(){ var t = 0; document.querySelectorAll('video').forEach(function(v){ if (v.currentTime > t) { t = v.currentTime; } }); return String(t); })()"];
+    NSTimeInterval startTime = time.doubleValue;
+    if (choices.count == 0) {
+        UIAlertController *none = [UIAlertController alertControllerWithTitle:BrowserLocalized(@"No Videos Detected")
+                                                                      message:BrowserLocalized(@"Start the video on the page first (a few seconds are enough) and try again, so the browser can see its address.")
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+        [none addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [self.host browserPageActionCoordinatorPresentViewController:none];
+        return;
+    }
+    UIAlertController *picker = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:BrowserLocalized(@"Detected Videos (%lu)"), (unsigned long)choices.count]
+                                                                    message:BrowserLocalized(@"Opens full screen in the Apple TV player. The most likely one is at the top.")
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    NSUInteger shown = 0;
+    for (NSDictionary<NSString *, NSString *> *stream in choices) {
+        if (shown >= 8) {
+            break;
+        }
+        shown += 1;
+        NSString *title = [NSString stringWithFormat:@"%lu. %@", (unsigned long)shown, [self.videoPlaybackCoordinator labelForCapturedStream:stream]];
+        [picker addAction:[UIAlertAction actionWithTitle:title
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(__unused UIAlertAction *action) {
+            weakSelf.videoChoiceAnsweredAt = CACurrentMediaTime();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [weakSelf.videoPlaybackCoordinator playCapturedStream:stream atTime:startTime];
+            });
+        }]];
+    }
+    UIAlertAction *cancel = [UIAlertAction actionWithTitle:BrowserLocalized(@"Cancel")
+                                                     style:UIAlertActionStyleCancel
+                                                   handler:^(__unused UIAlertAction *action) {
+        weakSelf.videoChoiceAnsweredAt = CACurrentMediaTime();
+    }];
+    [picker addAction:cancel];
+    [self.host browserPageActionCoordinatorPresentViewController:picker];
+}
+
 /// Keeps trying for a while (the video may still be loading) until it is really full screen; never again once it was,
 /// so leaving full screen is not undone. If the page's video refuses, the page's stream goes to the Apple TV player instead.
 - (void)continueFullscreenAttempt:(NSUInteger)attempt requests:(NSUInteger)requests webView:(BrowserWebView *)webView {
