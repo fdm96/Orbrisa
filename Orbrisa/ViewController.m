@@ -1572,6 +1572,10 @@ static UIImage *BrowserGuideSymbol(NSArray<NSString *> *names, CGFloat pointSize
 }
 
 - (void)browserPresentViewController:(UIViewController *)viewController {
+    if ([viewController isKindOfClass:[UIAlertController class]]) {
+        [self presentDialogTakingFocusFromWeb:(UIAlertController *)viewController];
+        return;
+    }
     [self deactivateTopBarFocusMode];
     [self presentViewController:viewController animated:YES completion:nil];
 }
@@ -2682,6 +2686,59 @@ static CGFloat const kShowTopBarButtonHitSlop = 24.0;
 
 - (void)browserRemoteInputControllerPersistSession {
     [self.tabCoordinator persistSession];
+}
+
+#pragma mark - Dialogs
+
+/// A dialog the page triggers on its own can appear while the web content owns the remote's focus
+/// (scroll mode, no cursor): then its buttons never get focus. Lock the web view first, then pull focus
+/// onto the dialog.
+- (void)presentDialogTakingFocusFromWeb:(UIAlertController *)alert {
+    // A page's own full-screen video window can be the key window: the remote's focus and presses
+    // go there and our dialog (in the browser window) never gets them. Take the key window back first.
+    UIWindow *browserWindow = self.view.window;
+    if (browserWindow != nil && !browserWindow.isKeyWindow) {
+        BrowserLog(@"[Dialog] taking key window back before showing '%@'", alert.title);
+        [browserWindow makeKeyAndVisible];
+    }
+    [self deactivateTopBarFocusMode];
+    self.webview.userInteractionEnabled = NO;
+    self.webview.scrollView.scrollEnabled = NO;
+    self.remoteInputController.manualScrollPanRecognizer.enabled = NO;
+    [self.view endEditing:YES];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
+    [self presentViewController:alert animated:YES completion:^{
+        [weakAlert setNeedsFocusUpdate];
+        [weakAlert updateFocusIfNeeded];
+        id<UIFocusItem> focused = [UIFocusSystem focusSystemForEnvironment:weakAlert].focusedItem;
+        BrowserLog(@"[Dialog] shown '%@' focus=%@ keyWindow=%d", weakAlert.title, focused, weakAlert.view.window.isKeyWindow);
+        [weakSelf restoreWebInteractionWhenDialogCloses:weakAlert];
+    }];
+}
+
+/// Works for any dialog (also those whose buttons we don't control): once it has gone, give the page back.
+- (void)restoreWebInteractionWhenDialogCloses:(UIAlertController *)alert {
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIAlertController *current = weakAlert;
+        if (current != nil && current.presentingViewController != nil && !current.isBeingDismissed) {
+            [weakSelf restoreWebInteractionWhenDialogCloses:current];
+            return;
+        }
+        [weakSelf restoreWebInteractionAfterDialog];
+    });
+}
+
+- (void)restoreWebInteractionAfterDialog {
+    __weak typeof(self) weakSelf = self;
+    // After the dialog has gone: put back exactly what the current mode (cursor / scroll / link navigation) wants.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf.remoteInputController refreshInteractionState];
+        [weakSelf setNeedsFocusUpdate];
+        [weakSelf updateFocusIfNeeded];
+    });
 }
 
 #pragma mark - BrowserWebViewDelegate

@@ -432,6 +432,14 @@ static NSTimeInterval const kBrowserLinkNavigationHoldDuration = 0.7;
     if (press == nil) {
         return NO;
     }
+    if ([self dialogOwnsRemote]) {
+        // Back/Menu always closes the dialog, even when its buttons never got the focus.
+        if (press.type == UIPressTypeMenu) {
+            [self.host browserRemoteInputControllerHandleMenuPress];
+            return YES;
+        }
+        return NO;
+    }
 
     if (press.type == UIPressTypeDownArrow) {
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(handleDownArrowLongPress) object:nil];
@@ -547,7 +555,17 @@ static NSTimeInterval const kBrowserLinkNavigationHoldDuration = 0.7;
     return NO;
 }
 
+- (BOOL)dialogOwnsRemote {
+    // An open question window (UIAlertController) must get every swipe and press itself:
+    // link navigation, cursor and scrolling stay out of the way until it has gone.
+    UIViewController *presented = [self.host browserRemoteInputControllerPresentedViewController];
+    return [presented isKindOfClass:[UIAlertController class]] && !presented.isBeingDismissed && presented.view.window != nil;
+}
+
 - (BOOL)handleTouchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if ([self dialogOwnsRemote]) {
+        return NO;
+    }
     (void)touches;
     (void)event;
     if ([self.host browserRemoteInputControllerTopBarFocusActive]) {
@@ -564,6 +582,9 @@ static NSTimeInterval const kBrowserLinkNavigationHoldDuration = 0.7;
 }
 
 - (BOOL)handleTouchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if ([self dialogOwnsRemote]) {
+        return NO;
+    }
     (void)event;
     if ([self.host browserRemoteInputControllerTopBarFocusActive]) {
         return NO;

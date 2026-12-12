@@ -44,6 +44,31 @@ static void BrowserEnsureWebKitRuntimeLoaded(void) {
 // once events nest more than four levels deep, so a script call made while another one is waiting is skipped.
 static NSInteger sBrowserJavaScriptEvaluationDepth = 0;
 
+// tvOS: WebKit's content view can take the remote's focus (after a click, or while the page is scrollable).
+// While it holds it, alerts get no focus and even Menu is swallowed. Orbrisa drives the page itself
+// (cursor, scrolling, its own keyboard), so web content never needs the focus: make it unfocusable.
+static void BrowserMakeWebContentUnfocusable(UIView *view) {
+    if (view == nil) {
+        return;
+    }
+    static NSMutableSet<NSString *> *patched = nil;
+    if (patched == nil) {
+        patched = [NSMutableSet set];
+    }
+    NSString *className = NSStringFromClass([view class]);
+    if (([className hasPrefix:@"WK"] || [className hasPrefix:@"_WK"]) && ![patched containsObject:className]) {
+        Method method = class_getInstanceMethod([view class], @selector(canBecomeFocused));
+        if (method != NULL) {
+            IMP noFocus = imp_implementationWithBlock(^BOOL(__unused id selfObject) { return NO; });
+            class_replaceMethod([view class], @selector(canBecomeFocused), noFocus, method_getTypeEncoding(method));
+        }
+        [patched addObject:className];
+    }
+    for (UIView *subview in view.subviews) {
+        BrowserMakeWebContentUnfocusable(subview);
+    }
+}
+
 static void BrowserPumpRunLoopUntil(BOOL *done) {
     while (!*done) {
         @autoreleasepool {
@@ -1229,6 +1254,7 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
 
     self.runtimeWebView = webViewObject;
     UIView *runtimeView = (UIView *)webViewObject;
+    BrowserMakeWebContentUnfocusable(runtimeView);
     runtimeView.frame = self.bounds;
     runtimeView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     runtimeView.backgroundColor = UIColor.clearColor;
