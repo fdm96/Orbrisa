@@ -48,6 +48,10 @@ FOUNDATION_EXPORT NSString * const BrowserForceDarkPagesDidChangeNotification;
 + (NSString * _Nonnull)cloudGamingFeatureReport;
 - (void)setUserAgent:(NSString * _Nullable)userAgent;
 - (void)pauseAllMediaPlayback;
+/// Sends a real (trusted) click through WebKit's own tap pipeline at a DOM point, the way a
+/// finger tap does on iOS. Reaches cross-origin iframes (e.g. Cloudflare Turnstile).
+/// Returns NO when this WebKit build does not offer the needed internals.
+- (BOOL)performNativeClickAtDOMPoint:(CGPoint)domPoint;
 /// Dark mode for websites: light pages are shown dark. Saved across launches.
 @property (class, nonatomic) BOOL forceDarkPages;
 /// With dark mode on: 0 = automatic (follows the Apple TV), 1 = light, 2 = dark – for the pages and the app.

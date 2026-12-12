@@ -2229,4 +2229,112 @@ windowFeatures:(id)windowFeatures {
     [self removeWebsiteDataTypes:[self allWebsiteDataTypes] completion:completion];
 }
 
+
+#pragma mark - Native (trusted) click
+
+static UIView *BrowserFindWebContentView(UIView *view) {
+    if (view == nil) {
+        return nil;
+    }
+    if ([view respondsToSelector:NSSelectorFromString(@"_attemptSyntheticClickAtLocation:modifierFlags:")]) {
+        return view;
+    }
+    for (UIView *subview in view.subviews) {
+        UIView *found = BrowserFindWebContentView(subview);
+        if (found != nil) {
+            return found;
+        }
+    }
+    return nil;
+}
+
+// -[WKContentView _attemptSyntheticClickAtLocation:modifierFlags:] RELEASE_ASSERTs that
+// _layerTreeTransactionIdAtLastInteractionStart (std::optional<TransactionID>, 16-byte value + engaged flag)
+// is set. Touches set it from the last committed main-frame layer-tree transaction; tvOS has no touches.
+// WKWebView keeps the same value in _perProcessState.lastTransactionID, so copy it over.
+// The layout is validated against the runtime type encodings; on any mismatch we bail out instead of crashing.
+static NSString * const kBrowserTransactionIDOptionalEncoding = @"{optional<WebCore::ProcessQualified<WebKit::MonotonicObjectIdentifier<WebKit::TransactionIDType>>>";
+static const ptrdiff_t kBrowserPerProcessStateSize = 400;
+static const ptrdiff_t kBrowserLastTransactionIDOffsetInPerProcessState = 264;
+static const size_t kBrowserTransactionIDOptionalSize = 24;   // 16-byte value + engaged bool (+ padding)
+static const size_t kBrowserTransactionIDEngagedOffset = 16;
+
+static BOOL BrowserPrimeInteractionTransactionID(UIView *webView, UIView *contentView) {
+    Ivar targetIvar = class_getInstanceVariable([contentView class], "_layerTreeTransactionIdAtLastInteractionStart");
+    Ivar stateIvar = class_getInstanceVariable([webView class], "_perProcessState");
+    Ivar nextIvar = class_getInstanceVariable([webView class], "_overriddenLayoutParameters");
+    if (targetIvar == NULL || stateIvar == NULL || nextIvar == NULL) {
+        BrowserLog(@"[NativeClick] prime: ivars missing");
+        return NO;
+    }
+    NSString *targetEncoding = [NSString stringWithUTF8String:ivar_getTypeEncoding(targetIvar) ?: ""];
+    NSString *stateEncoding = [NSString stringWithUTF8String:ivar_getTypeEncoding(stateIvar) ?: ""];
+    NSString *expectedField = [@"\"lastTransactionID\"" stringByAppendingString:kBrowserTransactionIDOptionalEncoding];
+    NSString *expectedNeighbours = @"\"resetViewStateAfterTransactionID\"{optional<WebCore::ProcessQualified<WebKit::MonotonicObjectIdentifier<WebKit::TransactionIDType>>>";
+    ptrdiff_t stateOffset = ivar_getOffset(stateIvar);
+    if (![targetEncoding hasPrefix:kBrowserTransactionIDOptionalEncoding] ||
+        [stateEncoding rangeOfString:expectedField].location == NSNotFound ||
+        [stateEncoding rangeOfString:expectedNeighbours].location == NSNotFound ||
+        [stateEncoding rangeOfString:@"\"frozenUnobscuredContentRect\""].location == NSNotFound ||
+        ivar_getOffset(nextIvar) - stateOffset != kBrowserPerProcessStateSize) {
+        BrowserLog(@"[NativeClick] prime: WebKit layout changed (state size %ld), skipping", (long)(ivar_getOffset(nextIvar) - stateOffset));
+        return NO;
+    }
+
+    uint8_t *source = (uint8_t *)(__bridge void *)webView + stateOffset + kBrowserLastTransactionIDOffsetInPerProcessState;
+    uint8_t *destination = (uint8_t *)(__bridge void *)contentView + ivar_getOffset(targetIvar);
+    if (source[kBrowserTransactionIDEngagedOffset] != 1) {
+        BrowserLog(@"[NativeClick] prime: no committed transaction yet");
+        return NO;
+    }
+    memcpy(destination, source, kBrowserTransactionIDOptionalSize);
+    return destination[kBrowserTransactionIDEngagedOffset] == 1;
+}
+
+- (BOOL)performNativeClickAtDOMPoint:(CGPoint)domPoint {
+    UIView *runtimeView = (UIView *)self.runtimeWebView;
+    if (![runtimeView isKindOfClass:[UIView class]]) {
+        return NO;
+    }
+    UIView *contentView = BrowserFindWebContentView(runtimeView);
+    SEL clickSelector = NSSelectorFromString(@"_attemptSyntheticClickAtLocation:modifierFlags:");
+    if (contentView == nil) {
+        BrowserLog(@"[NativeClick] unavailable: no WKContentView");
+        return NO;
+    }
+
+    NSInteger displayWidth = [[self stringByEvaluatingJavaScriptFromString:@"window.innerWidth"] integerValue];
+    if (displayWidth <= 0) {
+        return NO;
+    }
+    CGFloat scale = CGRectGetWidth(self.frame) / (CGFloat)displayWidth;
+    if (scale <= 0.0) {
+        return NO;
+    }
+    // Inverse of -[BrowserDOMInteractionService DOMPointForCursorOrigin:inView:webView:].
+    CGFloat pageTopShift = MIN(0.0, self.scrollView.contentOffset.y);
+    CGPoint viewPoint = CGPointMake(domPoint.x * scale, domPoint.y * scale - pageTopShift);
+    CGPoint contentPoint = [self convertPoint:viewPoint toView:contentView];
+
+    if (!BrowserPrimeInteractionTransactionID(runtimeView, contentView)) {
+        return NO;
+    }
+    ((void (*)(id, SEL, CGPoint, NSInteger))objc_msgSend)(contentView, clickSelector, contentPoint, 0);
+    BrowserLog(@"[NativeClick] sent: DOM %@ -> content %@", NSStringFromCGPoint(domPoint), NSStringFromCGPoint(contentPoint));
+
+    // The synthetic click makes the web content first responder; hand the remote back to the app.
+    __weak UIView *weakContentView = contentView;
+    __weak UIView *weakSelfView = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIView *strongContentView = weakContentView;
+        if (strongContentView.isFirstResponder) {
+            [strongContentView resignFirstResponder];
+        }
+        UIViewController *root = weakSelfView.window.rootViewController;
+        [root setNeedsFocusUpdate];
+        [root updateFocusIfNeeded];
+    });
+    return YES;
+}
+
 @end

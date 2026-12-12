@@ -567,6 +567,29 @@ static UIColor *BrowserPageActionTextColor(void) {
         return YES;
     }
 
+    // Cross-origin iframes (Cloudflare Turnstile, reCAPTCHA, hCaptcha, embedded players …) can't be
+    // reached by the JavaScript click below, and checkboxes like Turnstile ignore untrusted events.
+    // Send a real WebKit tap there instead.
+    NSString *nativeClickTarget = [self.domInteractionService evaluateResolvedElementJavaScriptAtPoint:point
+                                                                                               webView:webView
+                                                                                                  body:@"if (!resolvedElement) { return ''; }"
+                                                                                                       "if (resolvedElement.tagName === 'IFRAME') { return 'iframe'; }"
+                                                                                                       "if (interactiveElement || editableElement) { return ''; }"
+                                                                                                       "if (window._cf_chl_opt || window.turnstile || window.grecaptcha || window.hcaptcha) { return 'challenge-page'; }"
+                                                                                                       "var probe = resolvedElement; var depth = 0;"
+                                                                                                       "while (probe && depth < 8) {"
+                                                                                                           "var marker = ((probe.id || '') + ' ' + (typeof probe.className === 'string' ? probe.className : '')).toLowerCase();"
+                                                                                                           "if (marker.indexOf('turnstile') !== -1 || marker.indexOf('captcha') !== -1 || marker.indexOf('cf-chl') !== -1) { return 'captcha'; }"
+                                                                                                           "probe = probe.parentElement; depth += 1;"
+                                                                                                       "}"
+                                                                                                       "return '';"];
+    if (nativeClickTarget.length > 0) {
+        BrowserLog(@"[NativeClick] target=%@", nativeClickTarget);
+        if ([webView performNativeClickAtDOMPoint:point]) {
+            return YES;
+        }
+    }
+
     NSString *fieldType = [self.domInteractionService evaluateResolvedElementJavaScriptAtPoint:point
                                                                                         webView:webView
                                                                                            body:@"function browserEditableTargetAtPoint() {"
