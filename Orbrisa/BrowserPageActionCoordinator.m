@@ -374,6 +374,38 @@ static UIColor *BrowserPageActionTextColor(void) {
     });
 }
 
+- (void)handlePageFullscreenRequestInWebView:(BrowserWebView *)webView source:(NSString *)source startTime:(NSTimeInterval)startTime {
+    static CFTimeInterval lastRequest = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - lastRequest < 1.5) {
+        return; // players often call several full-screen APIs for one click
+    }
+    lastRequest = now;
+    if (webView.window == nil || webView.window.rootViewController.presentedViewController != nil) {
+        BrowserLog(@"[Fullscreen] ignored: something is already on screen");
+        return;
+    }
+    if (![self.videoPlaybackCoordinator hasCapturedStream]) {
+        BrowserLog(@"[Fullscreen] no captured stream yet");
+        return;
+    }
+    self.videoChoiceAnsweredAt = now;
+    // The page told us which video it wanted: if that stream was captured, play it straight away (no picker).
+    NSString *wanted = [source componentsSeparatedByString:@"?"].firstObject;
+    if (wanted.length > 0 && ![wanted hasPrefix:@"blob:"] && ![wanted hasPrefix:@"data:"]) {
+        for (NSDictionary<NSString *, NSString *> *stream in [self.videoPlaybackCoordinator capturedStreamChoices]) {
+            NSString *candidate = [stream[@"url"] componentsSeparatedByString:@"?"].firstObject;
+            if ([candidate isEqualToString:wanted]) {
+                BrowserLog(@"[Fullscreen] playing the page's own stream at %.1f s", startTime);
+                [self.videoPlaybackCoordinator playCapturedStream:stream atTime:startTime];
+                return;
+            }
+        }
+    }
+    BrowserLog(@"[Fullscreen] opening the Apple TV player at %.1f s", startTime);
+    [self presentStreamPickerStartingAt:startTime];
+}
+
 - (void)fullscreenFailedInWebView:(BrowserWebView *)webView {
     // Already full screen somewhere (a player opened on top, or the video's own full-screen window took over).
     if (webView.window == nil || !webView.window.isKeyWindow || webView.window.rootViewController.presentedViewController != nil) {

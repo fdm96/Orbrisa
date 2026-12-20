@@ -2,6 +2,11 @@
 
 All notable changes to Orbrisa. The format follows [Keep a Changelog](https://keepachangelog.com), versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+- **Full screen from a page's own video player no longer freezes Orbrisa on tvOS 27.** WebKit's own full-screen player fails there ("feature is not supported") and leaves a window that takes every press of the remote, so only a force-quit helped. Full-screen requests from the page – also from embedded players in other frames – now open the video in the Apple TV player: the page's own stream straight away, otherwise the *Which Video?* picker.
+
 ## [1.1.0-beta.2] – 2026-11-06
 
 **Beta 2** – a new start page, web apps and an ad blocker. Please report anything odd – a photo of your TV helps a lot.
