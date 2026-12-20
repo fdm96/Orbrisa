@@ -18,6 +18,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)webViewDidCommitNavigation:(id _Nonnull)webView;
 - (void)webViewDidFinishLoad:(id _Nonnull)webView;
 - (void)webView:(id _Nonnull)webView didFailLoadWithError:(NSError * _Nonnull)error;
+/// A page (or one of its frames) asked for video full screen. WebKit's own full-screen player fails on tvOS 27
+/// and leaves an invisible window that swallows the remote, so the request is routed here instead.
+- (void)webView:(id _Nonnull)webView didRequestVideoFullscreenForSource:(NSString * _Nullable)source atTime:(NSTimeInterval)startTime;
 
 @end
 

@@ -805,6 +805,16 @@ static NSString *BrowserMediaCaptureScript(void) {
         });
         return;
     }
+    if ([body[@"type"] isEqual:@"fullscreenRequest"]) {
+        NSDictionary *request = body;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SEL fullscreenSelector = NSSelectorFromString(@"handlePageFullscreenRequest:");
+            if ([owner respondsToSelector:fullscreenSelector]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(owner, fullscreenSelector, request);
+            }
+        });
+        return;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         SEL addSelector = NSSelectorFromString(@"addCapturedMediaStream:");
         if ([owner respondsToSelector:addSelector]) {
@@ -813,6 +823,41 @@ static NSString *BrowserMediaCaptureScript(void) {
     });
 }
 @end
+
+/// Runs in every frame at document start: the page's full-screen calls never reach WebKit's own player
+/// (on tvOS 27 it fails with "feature is not supported" and leaves a window that takes the remote's input).
+/// Orbrisa plays the page's captured stream in the Apple TV player instead.
+static NSString *BrowserFullscreenInterceptScript(void) {
+    return
+    @"(function(){\n"
+    @"if (window.__browserFullscreenIntercept) { return; }\n"
+    @"window.__browserFullscreenIntercept = true;\n"
+    @"function pickVideo(el) {\n"
+    @"  try {\n"
+    @"    if (el && el.tagName === 'VIDEO') { return el; }\n"
+    @"    var inner = el && el.querySelector ? el.querySelector('video') : null;\n"
+    @"    if (inner) { return inner; }\n"
+    @"    var all = document.querySelectorAll('video'), best = null;\n"
+    @"    for (var i = 0; i < all.length; i++) { if (!all[i].paused) { return all[i]; } if (!best) { best = all[i]; } }\n"
+    @"    return best;\n"
+    @"  } catch (e) { return null; }\n"
+    @"}\n"
+    @"function ask(el) {\n"
+    @"  try {\n"
+    @"    var v = pickVideo(el);\n"
+    @"    var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.browserMedia;\n"
+    @"    if (h) { h.postMessage({type: 'fullscreenRequest', src: v ? String(v.currentSrc || v.src || '') : '', time: v ? (v.currentTime || 0) : 0}); }\n"
+    @"  } catch (e) {}\n"
+    @"}\n"
+    @"try {\n"
+    @"  var VP = window.HTMLVideoElement && HTMLVideoElement.prototype;\n"
+    @"  ['webkitEnterFullscreen', 'webkitEnterFullScreen'].forEach(function(n){ if (VP && VP[n]) { VP[n] = function(){ ask(this); }; } });\n"
+    @"  var EP = window.Element && Element.prototype;\n"
+    @"  ['webkitRequestFullscreen', 'webkitRequestFullScreen'].forEach(function(n){ if (EP && EP[n]) { EP[n] = function(){ ask(this); }; } });\n"
+    @"  if (EP && EP.requestFullscreen) { EP.requestFullscreen = function(){ ask(this); return Promise.resolve(); }; }\n"
+    @"} catch (e) {}\n"
+    @"})();\n";
+}
 
 static NSString *BrowserCookieAutoAcceptScript(void) {
     static NSString *script = nil;
@@ -1099,6 +1144,13 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
         ((void (*)(id, SEL, id))objc_msgSend)(userContentController, addUserScriptSelector, userScript);
     }
 
+    // All frames, at document start: embedded players live in cross-origin iframes.
+    id fullscreenScript = ((id (*)(id, SEL))objc_msgSend)((id)userScriptClass, @selector(alloc));
+    fullscreenScript = ((id (*)(id, SEL, id, NSInteger, BOOL))objc_msgSend)(fullscreenScript, userScriptInitializer, BrowserFullscreenInterceptScript(), 0, NO);
+    if (fullscreenScript != nil) {
+        ((void (*)(id, SEL, id))objc_msgSend)(userContentController, addUserScriptSelector, fullscreenScript);
+    }
+
 #if DEBUG
     // Experiment: the Apple TV never gives the page keyboard focus (Orbrisa drives it with its own cursor),
     // so document.hasFocus() is false and games pause until the next click. Tell the page it has focus.
@@ -1285,6 +1337,15 @@ static void BrowserInstallYouTubeCaptureUserScript(id configuration) {
         ((void (*)(id, SEL, id, id))objc_msgSend)(controller, addSelector, self.mediaMessageHandler, @"browserMedia");
         self.mediaUserContentController = controller;
     } @catch (__unused NSException *exception) {}
+}
+
+- (void)handlePageFullscreenRequest:(NSDictionary *)body {
+    NSTimeInterval time = [body[@"time"] respondsToSelector:@selector(doubleValue)] ? [body[@"time"] doubleValue] : 0;
+    BrowserLog(@"[Fullscreen] page asked for full screen (src=%@ t=%.1f)", body[@"src"], time);
+    NSString *source = [body[@"src"] isKindOfClass:[NSString class]] ? body[@"src"] : nil;
+    if ([self.delegate respondsToSelector:@selector(webView:didRequestVideoFullscreenForSource:atTime:)]) {
+        [self.delegate webView:self didRequestVideoFullscreenForSource:source atTime:time];
+    }
 }
 
 - (void)addCapturedMediaStream:(NSDictionary *)body {

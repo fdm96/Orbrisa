@@ -2686,6 +2686,13 @@ static CGFloat const kShowTopBarButtonHitSlop = 24.0;
 
 #pragma mark - BrowserWebViewDelegate
 
+- (void)webView:(id)webView didRequestVideoFullscreenForSource:(NSString *)source atTime:(NSTimeInterval)startTime {
+    if (webView != self.webview) {
+        return;
+    }
+    [self.pageActionCoordinator handlePageFullscreenRequestInWebView:self.webview source:source startTime:startTime];
+}
+
 - (BOOL)webView:(id)webView shouldCreateNewTabWithRequest:(NSURLRequest *)request navigationType:(NSInteger)navigationType {
     (void)webView;
     (void)navigationType;

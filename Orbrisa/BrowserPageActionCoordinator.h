@@ -33,6 +33,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)hoverStateAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView;
 - (BOOL)handlePageSelectionAtDOMPoint:(CGPoint)point webView:(BrowserWebView *)webView;
+/// The page's own full-screen button: play the page's stream in the Apple TV player.
+- (void)handlePageFullscreenRequestInWebView:(BrowserWebView *)webView source:(nullable NSString *)source startTime:(NSTimeInterval)startTime;
 
 @end
 
